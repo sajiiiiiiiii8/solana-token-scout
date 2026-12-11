@@ -9,4 +9,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY bot ./bot
 
-CMD ["python", "-m", "bot"]
+# Render injects PORT. When it is set, `python -m bot` binds 0.0.0.0:$PORT
+# for GET/HEAD / and /health before Telegram polling starts.
+CMD ["python", "-u", "-m", "bot"]

@@ -125,6 +125,8 @@ docker build -t solana-token-scout .
 docker run --rm --env-file .env solana-token-scout
 ```
 
+Render Free Web Service: use this Dockerfile. Render sets `PORT` (often `10000`). The process binds `0.0.0.0:$PORT` and answers `GET` and `HEAD` on `/` and `/health` with `200` and `{"status":"ok"}`. Point the health check at `/health`. When `PORT` is unset, which is the local and test default, the bot does not open a port. The health response is a fixed document and does not include environment variables or tokens.
+
 ## Demo mode
 
 Demo mode prints the same reply the chat would send, without a Telegram token. Use it to record a video or to check the live APIs.

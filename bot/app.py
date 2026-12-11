@@ -17,6 +17,7 @@ from telegram.ext import (
 from bot.branding import HACKATHON_CREDIT, OWNER_HANDLE
 from bot.coingecko import CoinGeckoClient
 from bot.config import Settings, load_settings
+from bot.health import HealthServer, listen_port, serve_health
 from bot.handlers import (
     cmd_help,
     cmd_menu,
@@ -232,5 +233,21 @@ def main() -> None:
             "TELEGRAM_BOT_TOKEN is not set. Copy .env.example to .env and add the token from @BotFather.\n"
             "Preview commands without Telegram: python -m bot.demo help"
         )
+    try:
+        health = start_health_server()
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise SystemExit(str(exc)) from exc
     log.info("starting %s", settings.bot_display_name)
-    build_application(settings).run_polling(allowed_updates=ALLOWED_UPDATES)
+    try:
+        build_application(settings).run_polling(allowed_updates=ALLOWED_UPDATES)
+    finally:
+        if health is not None:
+            health.close()
+
+
+def start_health_server() -> HealthServer | None:
+    """Listen on 0.0.0.0:$PORT when PORT is set. Otherwise bind nothing."""
+    port = listen_port()
+    if port is None:
+        return None
+    return serve_health(port)
