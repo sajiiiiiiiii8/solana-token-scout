@@ -7,7 +7,7 @@ from telegram.constants import ParseMode
 from telegram.ext import ContextTypes
 
 from bot.errors import ApiError, RpcError, UserFacingError
-from bot.formatters import esc
+from bot.formatters import clip_html, esc
 
 log = logging.getLogger("bot.handlers")
 
@@ -18,8 +18,7 @@ async def reply(update: Update, text: str, markup=None) -> None:
     message = update.effective_message
     if message is None:
         return
-    if len(text) > 4000:
-        text = text[:3900].rstrip() + "\n…"
+    text = clip_html(text)
     await message.reply_text(
         text,
         parse_mode=ParseMode.HTML,

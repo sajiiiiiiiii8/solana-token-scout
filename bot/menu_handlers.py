@@ -8,7 +8,7 @@ from telegram.ext import ContextTypes
 
 from bot.addresses import is_solana_address
 from bot.errors import ApiError, RpcError, UserFacingError
-from bot.formatters import esc, help_message, start_message
+from bot.formatters import clip_html, esc, help_message, start_message
 from bot.handlers import explain_error, reply
 from bot.menu import (
     EXPIRED_TEXT,
@@ -450,7 +450,5 @@ def reply_preview():
 
 
 def _clip(text: str) -> str:
-    if len(text) <= 4000:
-        return text
-    return text[:3900].rstrip() + "\n…"
+    return clip_html(text)
 

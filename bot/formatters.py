@@ -587,3 +587,110 @@ def html_to_text(html: str) -> str:
     )
     lines = [line.rstrip() for line in text.splitlines()]
     return "\n".join(lines).strip() + "\n"
+
+
+# --- Telegram length clipping that never breaks HTML tags ---------------------
+
+TELEGRAM_SAFE_LIMIT = 3900
+_CLIP_TRIGGER = 4000  # Telegram allows 4096; only clip messages longer than this.
+_ELLIPSIS = "\n…"
+_TG_TAGS = frozenset(
+    {"a", "b", "strong", "i", "em", "u", "ins", "s", "strike", "del", "span",
+     "tg-spoiler", "tg-emoji", "code", "pre", "blockquote"}
+)
+_TAG_TOKEN = re.compile(r"<(/?)([A-Za-z][A-Za-z0-9-]*)(?:\s[^<>]*)?/?>")
+_INCOMPLETE_ENTITY = re.compile(r"&[#A-Za-z0-9]*$")
+_FOOTER_MARKERS = ("Market data powered by CoinGecko", DATA_ATTRIBUTION, "Not financial advice")
+
+
+def open_html_tags(fragment: str) -> list[str] | None:
+    """Stack of still-open Telegram HTML tags, or None if the fragment is malformed
+    (stray/incomplete tag, mismatched or badly nested closing tag, cut entity)."""
+    stack: list[str] = []
+    pos = 0
+    length = len(fragment)
+    while pos < length:
+        ch = fragment[pos]
+        if ch == "<":
+            match = _TAG_TOKEN.match(fragment, pos)
+            if match is None:
+                return None
+            closing, name = match.group(1), match.group(2).lower()
+            if name in _TG_TAGS:
+                if closing:
+                    if not stack or stack[-1] != name:
+                        return None
+                    stack.pop()
+                else:
+                    stack.append(name)
+            pos = match.end()
+            continue
+        if ch == ">":
+            return None  # a bare '>' must be escaped as &gt;
+        if ch == "&":
+            end = fragment.find(";", pos + 1, pos + 12)
+            if end == -1 and _INCOMPLETE_ENTITY.fullmatch(fragment[pos:]):
+                return None
+        pos += 1
+    return stack
+
+
+def _repair_cut(fragment: str) -> str:
+    """Make an arbitrary cut of valid HTML valid again: drop a partial tag or entity at
+    the end and close whatever tags are still open, innermost first."""
+    last_open = fragment.rfind("<")
+    if last_open > fragment.rfind(">"):
+        fragment = fragment[:last_open]
+    fragment = _INCOMPLETE_ENTITY.sub("", fragment)
+    stack = open_html_tags(fragment)
+    if stack is None:
+        # Malformed input: fall back to plain escaped text rather than risk a parse error.
+        return esc(_TAG.sub("", fragment))
+    return fragment + "".join(f"</{name}>" for name in reversed(stack))
+
+
+def _split_footer(text: str) -> tuple[str, str]:
+    idx = text.rfind("\n\n")
+    if idx > 0:
+        tail = text[idx + 2:]
+        if len(tail) <= 800 and any(marker in tail for marker in _FOOTER_MARKERS):
+            return text[:idx], tail
+    return text, ""
+
+
+def clip_html(text: str, limit: int = TELEGRAM_SAFE_LIMIT, trigger: int = _CLIP_TRIGGER) -> str:
+    """Shorten a Telegram HTML message to about ``limit`` characters without ever
+    leaving an unclosed or half-cut tag. Messages up to ``trigger`` chars are unchanged.
+
+    Prefers dropping whole trailing blocks (separated by a blank line) or lines, then
+    re-attaches the trailing "Market data powered by CoinGecko" / disclaimer footer when
+    it fits. If a single line is too long, cuts inside it and repairs the markup."""
+    if len(text) <= trigger:
+        return text
+
+    body, footer = _split_footer(text)
+    attempts = []
+    if footer:
+        attempts.append((body, _ELLIPSIS + "\n\n" + footer))
+    attempts.append((text, _ELLIPSIS))
+
+    for source, suffix in attempts:
+        budget = limit - len(suffix)
+        if budget <= 0:
+            continue
+        if len(source) <= budget and open_html_tags(source.rstrip()) == []:
+            return source.rstrip() + suffix
+        window = source[: budget + 1]
+        for sep in ("\n\n", "\n"):
+            cut = window.rfind(sep)
+            while cut > 0:
+                prefix = source[:cut].rstrip()
+                if prefix and open_html_tags(prefix) == []:
+                    return prefix + suffix
+                cut = window.rfind(sep, 0, cut)
+        # No clean boundary: hard cut and repair.
+        for cut in range(min(budget, len(source)), 0, -1):
+            repaired = _repair_cut(source[:cut]).rstrip()
+            if repaired and len(repaired) <= budget:
+                return repaired + suffix
+    return "…"
